@@ -558,6 +558,15 @@ namespace WpfApp1.ViewModel.TrashSystemViewModel
             List<ExcelRowContent> trashPrimaryExcelRowContent = new List<ExcelRowContent>();
             foreach (var item in trashPrimary.OrderByDescending(t => t.OriginalSource.TextileColorName == null).ThenBy(t => t.TextileName).ThenBy(o => o.ColorName))
             {
+                var superName = item.OriginalSource?.TextileColorName;
+                bool hasLeft = !string.IsNullOrEmpty(superName);
+                bool noRightMatch = string.IsNullOrEmpty(item.TextileName);
+
+                // 左邊有資料、右邊沒對應到，且名稱包含「配」或「配件」時，直接跳過不列出
+                if (hasLeft && noRightMatch && (superName.Contains("配件") || superName.Contains("配")))
+                {
+                    continue;
+                }
                 var approximateNumber = item.OriginalSource.Weight / 20;
                 var round = Math.Round(approximateNumber, 0, MidpointRounding.AwayFromZero);
 
@@ -581,6 +590,16 @@ namespace WpfApp1.ViewModel.TrashSystemViewModel
             List<ExcelRowContent> excelPrimaryExcelRowContent = new List<ExcelRowContent>();
             foreach (var item in excelPrimary.OrderByDescending(t => t.OriginalSource.TextileColorName == null).ThenBy(t => t.TextileName).ThenBy(o => o.ColorName))
             {
+                var superName = item.OriginalSource?.TextileColorName;
+                var excelName = item.TextileName;
+                bool noLeftMatch = string.IsNullOrEmpty(superName);
+                bool hasRight = !string.IsNullOrEmpty(excelName);
+
+                // 左邊沒對應到、右邊有資料，且布種名稱包含「配件」或「碼布」時，直接跳過不列出
+                if (noLeftMatch && hasRight && (excelName.Contains("配件") || excelName.Contains("碼布")))
+                {
+                    continue;
+                }
                 var approximateNumber = item.OriginalSource.Weight / 20;
                 var round = Math.Round(approximateNumber, 0, MidpointRounding.AwayFromZero);
 
