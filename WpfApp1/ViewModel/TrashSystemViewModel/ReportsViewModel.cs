@@ -207,7 +207,7 @@ namespace WpfApp1.ViewModel.TrashSystemViewModel
                     CountInventory = sheet.GetRow(i).GetCell(ExcelEnum.ExcelInventoryColumnIndexEnum.CountInventory.ToInt()) == null ? 0 : sheet.GetRow(i).GetCell(ExcelEnum.ExcelInventoryColumnIndexEnum.CountInventory.ToInt()).NumericCellValue.ToInt(),
                 });
             }
-            IEnumerable<TextileColorInventory> TextileColorInventoryList = colorName.GroupBy(g => g.ColorName).Select(s => new TextileColorInventory() { ColorName = s.Key, CountInventory =s.Sum(ss=>ss.CountInventory)});
+            IEnumerable<TextileColorInventory> TextileColorInventoryList = colorName.GroupBy(g => g.ColorName).Select(s => new TextileColorInventory() { ColorName = s.Key, CountInventory = s.Sum(ss => ss.CountInventory) });
             textileNames = textileNames.OrderBy(o => colorName.Select(s => s.ColorName).ToList().IndexOf(o)).ToList();
             #endregion
 
@@ -458,90 +458,81 @@ namespace WpfApp1.ViewModel.TrashSystemViewModel
             List<StoreSearchData<StoreSearchColorDetail>> excelDailyShippedList = ExcelModule.GetExcelDailyShippedList(ShippingCheckDate);
             IEnumerable<TrashShipped> trashShipped = TrashModule.GetTrashShippedQuantitySum(ShippingCheckDate, ShippingCheckDate);
             ExternalDataHelper externalDataHelper = new ExternalDataHelper();
-            IEnumerable<TextileNameMapping> textileNameMappings = externalDataHelper.GetTextileNameMappings();
+            // 事先轉成 List，避免在迴圈內重複 ToList()
+            List<TextileNameMapping> textileNameMappings = externalDataHelper.GetTextileNameMappings().ToList();
 
-            List<OriginalSource> trashItems = new List<OriginalSource>();
-            foreach (TrashShipped shipped in trashShipped)
+            List<OriginalSource> trashItems = trashShipped.Select(shipped => new OriginalSource
             {
-                trashItems.Add(new OriginalSource
-                {
-                    DateTime = shipped.IN_DATE,
-                    TextileNo = shipped.I_01,
-                    TextileColorName = shipped.I_03,
-                    Weight = shipped.Quantity
-                });
-            }
+                DateTime = shipped.IN_DATE,
+                TextileNo = shipped.I_01,
+                TextileColorName = shipped.I_03,
+                Weight = shipped.Quantity
+            }).ToList();
+
+            // 1. 建立 Super 為主的對照清單
             List<Container> trashPrimary = new List<Container>();
             foreach (OriginalSource trashItem in trashItems)
             {
-                int priviousDistance = 10;
+                int previousDistance = 10;
                 string textileName = string.Empty;
                 string textileColor = string.Empty;
                 int shippedCount = 0;
-                foreach (StoreSearchData<StoreSearchColorDetail> excelDailyShippedItem in excelDailyShippedList)
+                bool isMatched = false;
+
+                foreach (var excelItem in excelDailyShippedList)
                 {
-                    TextileNameMapping textileNameMapping = textileNameMappings.ToList().Find(f => f.Inventory.Contains(excelDailyShippedItem.TextileName)) ?? new TextileNameMapping();
-                    foreach (StoreSearchColorDetail colorDetail in excelDailyShippedItem.StoreSearchColorDetails)
+                    string accountPrefix = GetAccountPrefix(textileNameMappings, excelItem.TextileName);
+
+                    foreach (var colorDetail in excelItem.StoreSearchColorDetails)
                     {
-                        string accountMapping = textileNameMapping.Account == null ? string.Empty : textileNameMapping.Account.FirstOrDefault();
-                        if (trashItem.TextileColorName == string.Concat(accountMapping.Split('*')[0], colorDetail.ColorName.Split('-')[0]))
+                        string targetKey = string.Concat(accountPrefix, colorDetail.ColorName.Split('-')[0]);
+                        if (trashItem.TextileColorName == targetKey)
                         {
                             textileColor = colorDetail.ColorName;
-                            textileName = excelDailyShippedItem.TextileName;
-                            priviousDistance = 0;
+                            textileName = excelItem.TextileName;
+                            previousDistance = 0;
                             shippedCount = colorDetail.ShippedCount;
+                            isMatched = true;
                             break;
                         }
                     }
+                    if (isMatched) break; // 配對成功後直接跳出外層迴圈
                 }
-                trashPrimary.Add(new Container()
+
+                trashPrimary.Add(new Container
                 {
                     OriginalSource = trashItem,
                     TextileName = textileName,
                     ColorName = textileColor,
                     ShippedCount = shippedCount,
-                    Distance = priviousDistance
+                    Distance = previousDistance
                 });
             }
 
+            // 2. 建立 Excel 為主的對照清單
             List<Container> excelPrimary = new List<Container>();
-            foreach (StoreSearchData<StoreSearchColorDetail> excelDailyShippedItem in excelDailyShippedList)
+            foreach (var excelItem in excelDailyShippedList)
             {
-                var priviousDistance = 10;
-                var textileName = string.Empty;
-                var textileColor = string.Empty;
-                foreach (var colorDetail in excelDailyShippedItem.StoreSearchColorDetails)
+                string accountPrefix = GetAccountPrefix(textileNameMappings, excelItem.TextileName);
+
+                foreach (var colorDetail in excelItem.StoreSearchColorDetails)
                 {
-                    TextileNameMapping textileNameMapping = textileNameMappings.ToList().Find(f => f.Inventory.Contains(excelDailyShippedItem.TextileName)) ?? new TextileNameMapping();
-                    OriginalSource originalSource = new OriginalSource();
-                    foreach (var trashItem in trashItems)
+                    string targetKey = string.Concat(accountPrefix, colorDetail.ColorName.Split('-')[0]);
+                    var matchedTrash = trashItems.FirstOrDefault(t => t.TextileColorName == targetKey);
+
+                    excelPrimary.Add(new Container
                     {
-                        string accountMapping = textileNameMapping.Account == null ? string.Empty : textileNameMapping.Account.FirstOrDefault();
-                        if (trashItem.TextileColorName == string.Concat(accountMapping.Split('*')[0], colorDetail.ColorName.Split('-')[0]))
-                        {
-                            originalSource.DateTime = trashItem.DateTime;
-                            originalSource.TextileColorName = trashItem.TextileColorName;
-                            originalSource.Weight = trashItem.Weight;
-                            originalSource.TextileNo = trashItem.TextileNo;
-                            break;
-                        }
-                    }
-                    excelPrimary.Add(new Container()
-                    {
-                        OriginalSource = originalSource,
-                        TextileName = excelDailyShippedItem.TextileName,
+                        OriginalSource = matchedTrash ?? new OriginalSource(),
+                        TextileName = excelItem.TextileName,
                         ColorName = colorDetail.ColorName,
                         ShippedCount = colorDetail.ShippedCount,
-                        Distance = priviousDistance
+                        Distance = matchedTrash != null ? 0 : 10
                     });
                 }
             }
 
-
-            ExcelHelper excelHelper = new ExcelHelper();
-
+            // 3. 設定 Excel 樣式
             IWorkbook wb = new XSSFWorkbook();
-
             ICellStyle positionStyle = wb.CreateCellStyle();
             positionStyle.WrapText = true;
             positionStyle.Alignment = HorizontalAlignment.Center;
@@ -551,160 +542,109 @@ namespace WpfApp1.ViewModel.TrashSystemViewModel
             estyle.FillForegroundColor = NPOI.HSSF.Util.HSSFColor.Yellow.Index;
             estyle.FillPattern = FillPattern.SolidForeground;
 
-            ICellStyle a2style = wb.CreateCellStyle();
-            a2style.FillForegroundColor = NPOI.HSSF.Util.HSSFColor.Coral.Index;
-            a2style.FillPattern = FillPattern.SolidForeground;
+            // 4. 產生資料列並套用各自的過濾規則
+            var superIgnoreKeywords = new[] { "配件", "配" };
+            var excelIgnoreKeywords = new[] { "配件", "碼布" };
 
-            List<ExcelRowContent> trashPrimaryExcelRowContent = new List<ExcelRowContent>();
-            foreach (var item in trashPrimary.OrderByDescending(t => t.OriginalSource.TextileColorName == null).ThenBy(t => t.TextileName).ThenBy(o => o.ColorName))
-            {
-                var superName = item.OriginalSource?.TextileColorName;
-                bool hasLeft = !string.IsNullOrEmpty(superName);
-                bool noRightMatch = string.IsNullOrEmpty(item.TextileName);
+            var trashPrimaryRows = BuildExcelRows(
+                trashPrimary,
+                positionStyle,
+                estyle,
+                item => string.IsNullOrEmpty(item.TextileName) &&
+                        !string.IsNullOrEmpty(item.OriginalSource?.TextileColorName) &&
+                        superIgnoreKeywords.Any(k => item.OriginalSource.TextileColorName.Contains(k))
+            );
 
-                // 左邊有資料、右邊沒對應到，且名稱包含「配」或「配件」時，直接跳過不列出
-                if (hasLeft && noRightMatch && (superName.Contains("配件") || superName.Contains("配")))
-                {
-                    continue;
-                }
-                var approximateNumber = item.OriginalSource.Weight / 20;
-                var round = Math.Round(approximateNumber, 0, MidpointRounding.AwayFromZero);
+            var excelPrimaryRows = BuildExcelRows(
+                excelPrimary,
+                positionStyle,
+                estyle,
+                item => string.IsNullOrEmpty(item.OriginalSource?.TextileColorName) &&
+                        !string.IsNullOrEmpty(item.TextileName) &&
+                        excelIgnoreKeywords.Any(k => item.TextileName.Contains(k))
+            );
 
-                var isEqual = round == item.ShippedCount;
-
-                ExcelRowContent excelCellContents = new ExcelRowContent
-                {
-                    ExcelCellContents = new List<ExcelCellContent>
-                    {
-                        new ExcelCellContent{CellValue = item.OriginalSource.TextileColorName, CellStyle = positionStyle},
-                        new ExcelCellContent{CellValue = item.OriginalSource.Weight.ToString(),CellStyle = positionStyle },
-                        new ExcelCellContent{CellValue =  (approximateNumber).ToString(),CellStyle = positionStyle },
-                        new ExcelCellContent{CellValue = item.TextileName,CellStyle = positionStyle },
-                        new ExcelCellContent{CellValue = item.ColorName,CellStyle = positionStyle },
-                        new ExcelCellContent{CellValue = item.ShippedCount.ToString(), CellStyle = isEqual ? positionStyle : estyle },
-                    }
-                };
-                trashPrimaryExcelRowContent.Add(excelCellContents);
-            };
-
-            List<ExcelRowContent> excelPrimaryExcelRowContent = new List<ExcelRowContent>();
-            foreach (var item in excelPrimary.OrderByDescending(t => t.OriginalSource.TextileColorName == null).ThenBy(t => t.TextileName).ThenBy(o => o.ColorName))
-            {
-                var superName = item.OriginalSource?.TextileColorName;
-                var excelName = item.TextileName;
-                bool noLeftMatch = string.IsNullOrEmpty(superName);
-                bool hasRight = !string.IsNullOrEmpty(excelName);
-
-                // 左邊沒對應到、右邊有資料，且布種名稱包含「配件」或「碼布」時，直接跳過不列出
-                if (noLeftMatch && hasRight && (excelName.Contains("配件") || excelName.Contains("碼布")))
-                {
-                    continue;
-                }
-                var approximateNumber = item.OriginalSource.Weight / 20;
-                var round = Math.Round(approximateNumber, 0, MidpointRounding.AwayFromZero);
-
-                var isEqual = round == item.ShippedCount;
-
-                ExcelRowContent excelCellContents = new ExcelRowContent
-                {
-                    ExcelCellContents = new List<ExcelCellContent>
-                    {
-                        new ExcelCellContent{CellValue = item.OriginalSource.TextileColorName, CellStyle = positionStyle},
-                        new ExcelCellContent{CellValue = item.OriginalSource.Weight.ToString(),CellStyle = positionStyle },
-                        new ExcelCellContent{CellValue =  (approximateNumber).ToString(),CellStyle = positionStyle },
-                        new ExcelCellContent{CellValue = item.TextileName,CellStyle = positionStyle },
-                        new ExcelCellContent{CellValue = item.ColorName,CellStyle = positionStyle },
-                        new ExcelCellContent{CellValue = item.ShippedCount.ToString(), CellStyle = isEqual ? positionStyle : estyle }
-                    }
-                };
-                excelPrimaryExcelRowContent.Add(excelCellContents);
-            };
-
-
+            // 5. 輸出 Excel
             ExcelContent excelContent = new ExcelContent
             {
-                FileName = string.Concat("庫存對照清單", ShippingCheckDate.ToString("yyyy-MM-dd")),
+                FileName = $"庫存對照清單{ShippingCheckDate:yyyy-MM-dd}",
                 ExcelSheetContents = new List<ExcelSheetContent>
-                {
-                    new ExcelSheetContent
-                    {
-                        SheetName = "Super為主",
-                        ExcelColumnContents = new List<ExcelColumnContent>
-                        {
-                            new ExcelColumnContent
-                            {
-                                CellValue = "Super布種名稱顏色",
-                                Width = 6450
-                            },
-                            new ExcelColumnContent
-                            {
-                                CellValue = "出貨重量",
-                                Width = 2800
-                            },
-                            new ExcelColumnContent
-                            {
-                                CellValue = "約略出貨數",
-                                Width = 2000
-                            },
-                            new ExcelColumnContent
-                            {
-                                CellValue = "布種名稱",
-                                Width = 4550
-                            },
-                            new ExcelColumnContent
-                            {
-                                CellValue = "顏色",
-                                Width = 5550
-                            },
-                            new ExcelColumnContent
-                            {
-                                CellValue = "出貨數量",
-                                Width = 1850
-                            }
-                        },
-                        ExcelRowContents = trashPrimaryExcelRowContent
-                    },
-                    new ExcelSheetContent
-                    {
-                        SheetName = "Excel為主",
-                        ExcelColumnContents = new List<ExcelColumnContent>
-                        {
-                            new ExcelColumnContent
-                            {
-                                CellValue = "Super布種名稱顏色",
-                                Width = 6450
-                            },
-                            new ExcelColumnContent
-                            {
-                                CellValue = "出貨重量",
-                                Width = 2800
-                            },
-                            new ExcelColumnContent
-                            {
-                                CellValue = "約略出貨數",
-                                Width = 2000
-                            },
-                            new ExcelColumnContent
-                            {
-                                CellValue = "布種名稱",
-                                Width = 4550
-                            },
-                            new ExcelColumnContent
-                            {
-                                CellValue = "顏色",
-                                Width = 5550
-                            },
-                            new ExcelColumnContent
-                            {
-                                CellValue = "出貨數量",
-                                Width = 1850
-                            }
-                        },
-                        ExcelRowContents = excelPrimaryExcelRowContent
-                    }
-                }
+        {
+            new ExcelSheetContent
+            {
+                SheetName = "Super為主",
+                ExcelColumnContents = CreateShippingCheckColumns(),
+                ExcelRowContents = trashPrimaryRows
+            },
+            new ExcelSheetContent
+            {
+                SheetName = "Excel為主",
+                ExcelColumnContents = CreateShippingCheckColumns(),
+                ExcelRowContents = excelPrimaryRows
+            }
+        }
             };
-            excelHelper.CreateExcelFile(wb, excelContent);
+
+            new ExcelHelper().CreateExcelFile(wb, excelContent);
+        }
+
+        // --- 抽出的輔助方法 ---
+
+        private string GetAccountPrefix(List<TextileNameMapping> mappings, string inventoryName)
+        {
+            var mapping = mappings.FirstOrDefault(f => f.Inventory.Contains(inventoryName));
+            var account = mapping?.Account?.FirstOrDefault() ?? string.Empty;
+            return account.Split('*')[0];
+        }
+
+        private List<ExcelRowContent> BuildExcelRows(
+            List<Container> containers,
+            ICellStyle positionStyle,
+            ICellStyle estyle,
+            Func<Container, bool> shouldSkip)
+        {
+            var rows = new List<ExcelRowContent>();
+            var ordered = containers
+                .OrderByDescending(t => t.OriginalSource?.TextileColorName == null)
+                .ThenBy(t => t.TextileName)
+                .ThenBy(t => t.ColorName);
+
+            foreach (var item in ordered)
+            {
+                if (shouldSkip(item)) continue;
+
+                var weight = item.OriginalSource?.Weight ?? 0;
+                var approximateNumber = weight / 20;
+                var round = Math.Round(approximateNumber, 0, MidpointRounding.AwayFromZero);
+                var isEqual = round == item.ShippedCount;
+
+                rows.Add(new ExcelRowContent
+                {
+                    ExcelCellContents = new List<ExcelCellContent>
+            {
+                new ExcelCellContent { CellValue = item.OriginalSource?.TextileColorName, CellStyle = positionStyle },
+                new ExcelCellContent { CellValue = weight.ToString(), CellStyle = positionStyle },
+                new ExcelCellContent { CellValue = approximateNumber.ToString(), CellStyle = positionStyle },
+                new ExcelCellContent { CellValue = item.TextileName, CellStyle = positionStyle },
+                new ExcelCellContent { CellValue = item.ColorName, CellStyle = positionStyle },
+                new ExcelCellContent { CellValue = item.ShippedCount.ToString(), CellStyle = isEqual ? positionStyle : estyle }
+            }
+                });
+            }
+            return rows;
+        }
+
+        private List<ExcelColumnContent> CreateShippingCheckColumns()
+        {
+            return new List<ExcelColumnContent>
+    {
+        new ExcelColumnContent { CellValue = "Super布種名稱顏色", Width = 6450 },
+        new ExcelColumnContent { CellValue = "出貨重量", Width = 2800 },
+        new ExcelColumnContent { CellValue = "約略出貨數", Width = 2000 },
+        new ExcelColumnContent { CellValue = "布種名稱", Width = 4550 },
+        new ExcelColumnContent { CellValue = "顏色", Width = 5550 },
+        new ExcelColumnContent { CellValue = "出貨數量", Width = 1850 }
+    };
         }
 
         public class Container
